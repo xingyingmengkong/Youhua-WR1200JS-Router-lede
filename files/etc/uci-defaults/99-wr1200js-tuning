@@ -1,0 +1,59 @@
+#!/bin/sh
+# =============================================================================
+#  WR1200JS 首次启动调优（/etc/uci-defaults 只在首次启动执行一次，成功后被删除）
+#  所有设置都可以在 LuCI 里再改，不会锁死任何东西
+# =============================================================================
+[ -f /etc/config/system ] || exit 0
+
+# ---------------------------- 主机名 / 时区 / 日志 ----------------------------
+uci -q set system.@system[0].hostname='WR1200JS'
+uci -q set system.@system[0].timezone='CST-8'
+uci -q set system.@system[0].zonename='Asia/Shanghai'
+uci -q set system.@system[0].log_size='64'
+uci -q set system.@system[0].conloglevel='4'
+uci -q commit system
+
+# ---------------------------- 防火墙：转发加速 + FullCone ----------------------------
+# flow_offloading     : nftables 软件 flowtable，绕过部分协议栈，千兆转发更省 CPU
+# flow_offloading_hw  : 当前 MT7621 走 DSA 驱动，没有可用的硬件 offload，保持关闭
+# fullcone / fullcone6: 全锥形 NAT，联机游戏 / P2P 的 NAT 类型更好
+if [ -f /etc/config/firewall ]; then
+	uci -q set firewall.@defaults[0].flow_offloading='1'
+	uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+	uci -q set firewall.@defaults[0].fullcone='1'
+	uci -q set firewall.@defaults[0].fullcone6='0'
+	uci -q commit firewall
+fi
+
+# ---------------------------- DNS：加大缓存、提高并发 ----------------------------
+if [ -f /etc/config/dhcp ]; then
+	uci -q set dhcp.@dnsmasq[0].cachesize='4096'
+	uci -q set dhcp.@dnsmasq[0].dnsforwardmax='1024'
+	uci -q commit dhcp
+fi
+
+# ---------------------------- 中断均衡：双核分摊网卡中断 ----------------------------
+if [ -f /etc/config/irqbalance ]; then
+	uci -q set irqbalance.irqbalance.enabled='1'
+	uci -q commit irqbalance
+fi
+
+# ---------------------------- LuCI：默认中文 + Argon 主题 ----------------------------
+# 主题目录不存在就不动 mediaurlbase，避免把界面变成没样式的白板
+if [ -d /www/luci-static/argon ]; then
+	uci -q set luci.main.mediaurlbase='/luci-static/argon'
+	uci -q commit luci
+fi
+# 没有 zh-cn 语言包时 LuCI 会自动回退英文，安全
+uci -q set luci.main.lang='zh-cn'
+uci -q commit luci
+
+# ---------------------------- SQM：默认关闭 ----------------------------
+# SQM（cake）能压住 bufferbloat，但会关掉 flow offload、并限制带宽上限，
+# 想用「低延迟优先」而不是「高吞吐优先」时，在 LuCI -> 网络 -> SQM 里自己开。
+if uci -q get sqm.@queue[0] >/dev/null 2>&1; then
+	uci -q set sqm.@queue[0].enabled='0'
+	uci -q commit sqm
+fi
+
+exit 0
